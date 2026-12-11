@@ -10,6 +10,7 @@ import StatsPanel from './components/StatsPanel';
 import { historyReducer } from './history';
 import { autoLayout, createDefaultProject, createNode, downloadProject, uid, validateProject } from './project';
 import { loadProject, loadStats, normalizeProject, saveProject, saveStats } from './storage';
+import { adminFetch } from './adminAuth';
 import { NODE_TYPE_LABEL } from './types';
 import type { ChoiceLink, DramaNode, DramaProject, EndingStats, MediaAsset, NodeType } from './types';
 
@@ -329,7 +330,7 @@ export default function App() {
     try {
       const form = new FormData();
       form.append('file', file);
-      const response = await fetch('/api/media', { method: 'POST', body: form });
+      const response = await adminFetch('/api/media', { method: 'POST', body: form });
       if (!response.ok) {
         const detail = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(detail.error || `上传失败（${response.status}）`);
@@ -365,7 +366,7 @@ export default function App() {
     if (asset?.url?.startsWith('/uploads/')) {
       const filename = asset.url.split('/').pop();
       if (filename) {
-        fetch(`/api/media/${encodeURIComponent(filename)}`, { method: 'DELETE' }).catch(() => {});
+        adminFetch(`/api/media/${encodeURIComponent(filename)}`, { method: 'DELETE' }).catch(() => {});
       }
     }
   };
@@ -428,7 +429,7 @@ export default function App() {
     }
     setPublishing(true);
     try {
-      const response = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+      const response = await adminFetch(`/api/projects/${encodeURIComponent(project.id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(project),

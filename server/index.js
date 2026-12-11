@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,60 @@ const upload = multer({
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
+
+// ---------- 后台密码保护 ----------
+// 设置环境变量 ADMIN_PASSWORD 后，写操作与后台页面需要密码；不设置则保持本地免密。
+const adminPassword = process.env.ADMIN_PASSWORD || '';
+const adminToken = adminPassword ? crypto.createHash('sha256').update(adminPassword).digest('hex') : '';
+const ADMIN_COOKIE = 'drama_admin';
+
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function parseCookies(header) {
+  const cookies = {};
+  for (const part of (header || '').split(';')) {
+    const index = part.indexOf('=');
+    if (index > 0) cookies[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return cookies;
+}
+
+function isAdminRequest(req) {
+  if (!adminPassword) return true;
+  const header = req.get('x-admin-password');
+  if (header && safeEqual(header, adminPassword)) return true;
+  const cookie = parseCookies(req.headers.cookie)[ADMIN_COOKIE];
+  return !!cookie && safeEqual(cookie, adminToken);
+}
+
+function requireAdmin(req, res, next) {
+  if (isAdminRequest(req)) {
+    next();
+    return;
+  }
+  res.status(401).json({ error: '需要后台密码' });
+}
+
+app.post('/api/admin/login', (req, res) => {
+  if (!adminPassword) {
+    res.json({ ok: true });
+    return;
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!safeEqual(password, adminPassword)) {
+    res.status(401).json({ error: '密码不正确' });
+    return;
+  }
+  res.setHeader(
+    'Set-Cookie',
+    `${ADMIN_COOKIE}=${adminToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 3600}`,
+  );
+  res.json({ ok: true });
+});
 
 // ---------- 项目存储（发布到后台的作品） ----------
 const dataDir = path.join(__dirname, 'data');
@@ -149,7 +204,7 @@ app.get('/api/projects/:id', (req, res) => {
   res.json(project);
 });
 
-app.put('/api/projects/:id', (req, res) => {
+app.put('/api/projects/:id', requireAdmin, (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) {
     res.status(400).json({ error: '项目 ID 不合法' });
@@ -174,7 +229,7 @@ app.put('/api/projects/:id', (req, res) => {
   res.json({ id, url: `/play.html?id=${encodeURIComponent(id)}`, updatedAt: project.updatedAt });
 });
 
-app.delete('/api/projects/:id', (req, res) => {
+app.delete('/api/projects/:id', requireAdmin, (req, res) => {
   const { id } = req.params;
   if (!projectStore[id]) {
     res.status(404).json({ error: '项目不存在' });
@@ -187,7 +242,7 @@ app.delete('/api/projects/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/media', (req, res) => {
+app.post('/api/media', requireAdmin, (req, res) => {
   upload.single('file')(req, res, (err) => {
     if (err) {
       res.status(400).json({ error: err.message });
@@ -218,7 +273,7 @@ app.get('/api/media', (_req, res) => {
   res.json(files);
 });
 
-app.delete('/api/media/:filename', (req, res) => {
+app.delete('/api/media/:filename', requireAdmin, (req, res) => {
   const filename = path.basename(req.params.filename);
   const target = path.join(uploadDir, filename);
   if (!fs.existsSync(target)) {
@@ -234,6 +289,55 @@ app.use('/uploads', express.static(uploadDir, { maxAge: '7d', immutable: true })
 // 生产环境下同时托管前端构建产物
 const distDir = path.join(__dirname, '..', 'dist');
 if (fs.existsSync(distDir)) {
+  if (adminPassword) {
+    // 后台与编辑器页面需要先登录
+    const loginPage = `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>互动剧后台</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c0f14; color: #e8ecf4; font-family: system-ui, sans-serif; }
+      form { width: 280px; padding: 24px; border: 1px solid #232a36; border-radius: 12px; background: #141922; }
+      h1 { margin: 0 0 14px; font-size: 16px; }
+      input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #2a3242; background: #0f131a; color: #e8ecf4; font-size: 14px; }
+      button { margin-top: 12px; width: 100%; padding: 10px; border: none; border-radius: 8px; background: #32f08c; color: #04120a; font-weight: 700; font-size: 14px; cursor: pointer; }
+      p { min-height: 16px; margin: 10px 0 0; font-size: 12px; color: #ff6b6b; }
+    </style>
+  </head>
+  <body>
+    <form id="login">
+      <h1>互动剧后台</h1>
+      <input id="password" type="password" placeholder="请输入后台密码" autocomplete="current-password" autofocus />
+      <button type="submit">进入</button>
+      <p id="message"></p>
+    </form>
+    <script>
+      document.getElementById('login').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const response = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: document.getElementById('password').value }),
+        });
+        if (response.ok) {
+          location.reload();
+        } else {
+          document.getElementById('message').textContent = '密码不正确';
+        }
+      });
+    </script>
+  </body>
+</html>`;
+    app.get(['/admin.html', '/studio.html'], (req, res) => {
+      if (isAdminRequest(req)) {
+        res.sendFile(path.join(distDir, req.path.slice(1)));
+        return;
+      }
+      res.status(401).type('html').send(loginPage);
+    });
+  }
   app.use(express.static(distDir));
   app.get('*', (_req, res) => res.sendFile(path.join(distDir, 'index.html')));
 }

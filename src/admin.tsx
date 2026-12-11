@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ProjectSummary } from './api';
 import { fetchProjects, playUrl } from './api';
+import { adminFetch } from './adminAuth';
 import './styles.css';
 
 function AdminApp() {
@@ -45,7 +46,7 @@ function AdminApp() {
   const removeProject = async (item: ProjectSummary) => {
     if (!window.confirm(`确定下线《${item.title}》？观众将无法再打开该链接。`)) return;
     try {
-      const response = await fetch(`/api/projects/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      const response = await adminFetch(`/api/projects/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
       if (!response.ok) throw new Error('下线失败');
       notify('已下线');
       load();

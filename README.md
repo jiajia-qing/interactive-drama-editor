@@ -47,6 +47,29 @@ npm run server
 
 构建产物在 `dist/`，接口服务会自动托管它，访问 http://localhost:3001/ 即可；端口可用环境变量 `PORT` 修改。
 
+## 服务器部署
+
+仓库自带一键部署脚本（Ubuntu / Debian，需 root）：
+
+```bash
+curl -fsSL -o deploy.sh https://raw.githubusercontent.com/jiajia-qing/interactive-drama-editor/main/deploy.sh
+sudo env ADMIN_PASSWORD='你的密码' DOMAIN='你的域名' EMAIL='你的邮箱' sh deploy.sh
+```
+
+脚本会安装 Node.js 20、拉取代码、构建、写入 systemd 自启服务、放行端口；提供 `DOMAIN` 时还会配置 nginx 并用 certbot 申请 HTTPS 证书（`EMAIL` 留空则只配 nginx，之后手动申请证书）。不提供 `DOMAIN` 时直接用 `http://服务器IP:3001/` 访问。
+
+更新时重新执行同一条命令即可（脚本会 `git pull` 后重启服务）。
+
+## 后台密码
+
+设置环境变量 `ADMIN_PASSWORD` 后，后台与编辑器页面会先要求输入密码，发布、下线、上传、删除素材等写操作也需要密码；观众前台、播放、点赞、评论不受影响。不设置则保持免密（适合本地开发）。
+
+```bash
+ADMIN_PASSWORD=你的密码 PORT=3001 node server/index.js
+```
+
+部署到公网时请务必设置它，否则任何人都能编辑或下线剧集。
+
 ## 接口
 
 | 方法 | 路径 | 说明 |
